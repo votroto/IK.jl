@@ -10,13 +10,10 @@ function __init__()
 end
 
 function _default_optimizer()
-    global GRB_ENV_REF
     optimizer_with_attributes(
         () -> Gurobi.Optimizer(GRB_ENV_REF[]),
         MOI.Silent() => true,
         "BestObjStop" => 0.0,
-        "FuncNonlinear" => 1,
-        "Nonconvex" => 2,
         "Presolve" => 2,
         "Threads" => 4
     )
@@ -31,8 +28,6 @@ function _extract_solution(x, m)
     sol, obj, stat
 end
 
-col(x::VariableRef) = Gurobi.c_column(backend(owner_model(x)), index(x))
-
 """
     solve_inverse_kinematics(d, r, α, θl, θh, M, θ, w;
     optimizer=_default_optimizer(), init=θ)
@@ -44,16 +39,14 @@ function solve_inverse_kinematics(d, r, α, θl, θh, M, θ, w;
     optimizer=_default_optimizer(), init=θ)
 
     ids = eachindex(θ)
-    m = direct_model(optimizer)
+    m = Model(optimizer)
 
     @variable(m, θl[i] <= x[i in ids] <= θh[i], start = init[i])
     @variable(m, -1 <= c[i in ids] <= 1, start = cos(init[i]))
     @variable(m, -1 <= s[i in ids] <= 1, start = sin(init[i]))
 
-    for i in ids
-        GRBaddgenconstrCos(backend(m), C_NULL, col(x[i]), col(c[i]), C_NULL)
-        GRBaddgenconstrSin(backend(m), C_NULL, col(x[i]), col(s[i]), C_NULL)
-    end
+    @constraint(m, [i in ids], c[i] == cos(x[i]))
+    @constraint(m, [i in ids], s[i] == sin(x[i]))
 
     @constraint m lift_matrix(d, r, α, M, c, s) .== 0
     @objective m Min sum(w .* lin_abs_angdiff_proxy.(c, s, θ))
